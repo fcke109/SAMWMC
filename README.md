@@ -1,6 +1,6 @@
 # Clinic Queue
 
-A live patient queue for the clinic: the screener issues numbers and the doctor, nurse, physio and dentist stations call them. There is also a Session IC dashboard for the waiting-room TV. All stations share one queue through Firebase. Only ticket numbers are stored, never patient names.
+A live patient queue for the clinic: triage issues numbers and the doctor, nurse, physio and dentist stations call them. There is also a Session IC dashboard for the waiting-room TV. All stations share one queue through Firebase. Only ticket numbers are stored, never patient names.
 
 ## Part A: Set up Firebase (free, about 10 minutes)
 
@@ -51,14 +51,14 @@ Each link opens straight to that station's screen. Sign in once on each device a
 
 | Station | Link |
 |---|---|
-| Front door screener | https://samwmc-778b2.web.app/#screener |
+| Triage | https://samwmc-778b2.web.app/#triage |
 | Doctor | https://samwmc-778b2.web.app/#doctor |
 | Nurse (BT / P / M) | https://samwmc-778b2.web.app/#nurse |
 | Physio | https://samwmc-778b2.web.app/#physio |
 | Dentist | https://samwmc-778b2.web.app/#dental |
 | Session IC dashboard (TV) | https://samwmc-778b2.web.app/#board |
 
-**More than one person at a station:** each station has up to 3 counters, and each counter calls its own next patient from the shared queue. Pick the counter at the top of the station screen, or bookmark it directly by adding the counter number, for example https://samwmc-778b2.web.app/#doctor/2 for Doctor counter 2. Each device remembers its counter. To change how many counters a station has, edit `counters: 3` in the `STATIONS` list in `index.html`.
+**More than one person at a station:** each station has up to 3 counters, and each counter calls its own next patient from the shared queue. The first time a device opens a station it asks which counter it is at; counters already open on another device are marked **In use**. You can also bookmark a counter directly by adding the counter number, for example https://samwmc-778b2.web.app/#doctor/2 for Doctor counter 2. Each device remembers its counter. To change how many counters a station has, edit `counters: 3` in the `STATIONS` list in `index.html`.
 
 ## Daily use
 

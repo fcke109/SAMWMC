@@ -11,7 +11,7 @@
 :root {
   --bg: #f1f5f6; --surface: #ffffff; --surface-2: #f5f8f9; --line: #dce4e7; --line-2: #c3cfd3;
   --fg: #10232a; --muted: #56676d; --accent: #0b6e78; --ok: #1b7a49;
-  --doc: #1b7a49; --nurse: #6a4bb6; --physio: #2358b6; --dental: #b5530d;
+  --doc: #1b7a49; --nurse: #5a6872; --physio: #2358b6; --dental: #b5530d;
   --hold-bg: #fff7e0; --hold-line: #ebd28a; --hold-fg: #6e4e00; --danger: #b42318;
   --shadow: 0 1px 2px rgba(16, 35, 42, .05), 0 6px 20px rgba(16, 35, 42, .06);
   --font-body: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
@@ -78,14 +78,15 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
 
-/* ---------- screener ---------- */
-.screener-grid { grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); }
+/* ---------- triage ---------- */
+.triage-grid { grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); }
 .issue-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
 .issue { border: 0; border-radius: 14px; background: var(--st); color: #fff; text-align: left; padding: 16px 18px; min-height: 136px; display: flex; flex-direction: column; gap: 2px; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, .16); transition: transform .08s, filter .15s; }
 .issue:hover:not(:disabled) { filter: brightness(1.08); }
 .issue:active:not(:disabled) { transform: scale(.98); }
 .issue-group { font-size: 12px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; opacity: .85; }
 .issue-title { font-size: 21px; font-weight: 800; line-height: 1.2; }
+.issue-desc { font-size: 14px; line-height: 1.3; margin-top: 3px; opacity: .92; }
 .issue-meta { margin-top: auto; padding-top: 12px; display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
 .issue-meta b { font-family: var(--font-num); }
 .ticket-card { display: flex; flex-direction: column; gap: 18px; position: sticky; top: 16px; }
@@ -119,6 +120,16 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .seg-btn small.mono { font-size: 13px; }
 .seg-btn[aria-pressed="true"] { background: var(--surface); box-shadow: 0 0 0 2px var(--st); }
 .seg-btn[aria-pressed="true"] small { color: var(--fg); }
+.seg-btn.taken small, .pick.taken small { color: var(--hold-fg); font-weight: 700; }
+.pick-title { font-size: 26px; line-height: 1.2; margin: 2px 0 6px; }
+.hint.left { margin: 0; text-align: left; }
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.pick { border: 2px solid var(--st); background: var(--surface); color: var(--fg); border-radius: 14px; min-height: 96px; padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.pick b { font-size: 21px; }
+.pick small { font-size: 14px; color: var(--muted); }
+.pick.taken { border-style: dashed; border-color: var(--hold-line); background: var(--hold-bg); }
+.clash { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; background: var(--hold-bg); border: 2px solid var(--hold-line); color: var(--hold-fg); border-radius: 12px; padding: 12px 14px; }
+.clash > div { flex: 1 1 260px; }
 .serving { container-type: inline-size; text-align: center; border-radius: 14px; padding: 24px 16px 22px; background: var(--surface-2); border: 2px solid var(--line); }
 .serving.on { border-color: var(--st); background: var(--surface); box-shadow: inset 0 0 0 999px rgba(127, 127, 127, .04); }
 .big-num { font-family: var(--font-num); font-weight: 700; font-size: 64px; font-size: clamp(56px, 18cqi, 136px); line-height: 1.05; margin: 8px 0 12px; letter-spacing: .02em; }
@@ -206,7 +217,7 @@ input { font: inherit; padding: 11px 12px; border: 1px solid var(--line-2); bord
 .row { display: flex; gap: 8px; justify-content: flex-end; }
 
 @media (max-width: 860px) {
-  .screener-grid, .station-grid { grid-template-columns: 1fr; }
+  .triage-grid, .station-grid { grid-template-columns: 1fr; }
   .ticket-card { position: static; }
 }
 @media (max-width: 520px) {
@@ -284,7 +295,7 @@ const firebaseConfig = {
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getDatabase, ref, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { getDatabase, ref, onValue, runTransaction, set, remove, onDisconnect, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
 const SERVICES = {
   D:   { label: 'Doctor Visit',    color: 'var(--doc)' },
@@ -307,7 +318,7 @@ const roomIds = (k) => Array.from({ length: STATIONS[k].counters }, (_, i) => 'r
 const roomName = (k, r) => STATIONS[k].counters > 1 ? `${STATIONS[k].room} · Counter ${r.slice(1)}` : STATIONS[k].room;
 const ticketId = (prefix, n) => `${prefix}-${String(n).padStart(3, '0')}`;
 const TABS = [
-  { id: 'screener', label: 'Screener' },
+  { id: 'triage', label: 'Triage' },
   ...Object.entries(STATIONS).map(([k, s]) => ({ id: s.tab, label: s.name, station: k })),
   { id: 'board', label: 'Session IC dashboard' },
 ];
@@ -352,19 +363,29 @@ function norm(raw) {
 }
 
 // ---------- view state ----------
-const [hashTab, hashRoom] = location.hash.replace('#', '').split('/');
-let currentTab = TABS.some(t => t.id === hashTab) ? hashTab : lsGet('cq_tab', 'screener');
-if (!TABS.some(t => t.id === currentTab)) currentTab = 'screener';
+// "screener" was the old name of the triage tab; keep old bookmarks working.
+const tabAlias = (id) => id === 'screener' ? 'triage' : id;
+const [hashPart, hashRoom] = location.hash.replace('#', '').split('/');
+const hashTab = tabAlias(hashPart);
+let currentTab = TABS.some(t => t.id === hashTab) ? hashTab : tabAlias(lsGet('cq_tab', 'triage'));
+if (!TABS.some(t => t.id === currentTab)) currentTab = 'triage';
 let nurseTrack = lsGet('cq_nurse_track', 'BT');
 // This device's counter at each station. A bookmark like #doctor/2 picks counter 2.
+// There is no default: a device that hasn't picked a counter is asked to choose one,
+// so two people never end up sharing a counter by accident.
 const myRoom = {};
 for (const k of Object.keys(STATIONS)) {
   const fromHash = TABS.find(t => t.id === hashTab)?.station === k && hashRoom ? 'r' + hashRoom : null;
-  const r = fromHash || lsGet('cq_room_' + k, 'r1');
-  myRoom[k] = roomIds(k).includes(r) ? r : 'r1';
-  if (fromHash) lsSet('cq_room_' + k, myRoom[k]);
+  const r = fromHash || lsGet('cq_room_' + k, null);
+  myRoom[k] = roomIds(k).includes(r) ? r : STATIONS[k].counters === 1 ? 'r1' : null;
+  if (fromHash && myRoom[k]) lsSet('cq_room_' + k, myRoom[k]);
 }
-const tabHash = (id) => { const st = TABS.find(t => t.id === id)?.station; return '#' + id + (st ? '/' + myRoom[st].slice(1) : ''); };
+const tabHash = (id) => { const st = TABS.find(t => t.id === id)?.station; return '#' + id + (st && myRoom[st] ? '/' + myRoom[st].slice(1) : ''); };
+// Each open station page registers itself under presence/<station>/<counter>/<device>,
+// and Firebase removes it when the page closes or loses its connection.
+const deviceId = lsGet('cq_device', null) || (() => { const id = 'd' + Math.random().toString(36).slice(2, 12); lsSet('cq_device', id); return id; })();
+let presence = {}, presencePath = null;
+const othersAt = (k, r) => Object.keys((presence[k] || {})[r] || {}).filter(id => id !== deviceId).length;
 let state = norm(null), busy = false, synced = false;
 let issuedHere = [];                       // tickets issued on this device, newest first
 const prevActive = {}, flashUntil = {};    // used to spot newly called numbers
@@ -503,11 +524,11 @@ function detectCalls() {
 const waitingFor = (k) => STATIONS[k].tracks.reduce((n, t) => n + state.queues[t].waiting.length, 0);
 const dis = () => busy ? 'disabled' : '';
 
-function screenerHTML() {
-  const tile = (k, group, title) => {
+function triageHTML() {
+  const tile = (k, group, title, desc) => {
     const q = state.queues[k];
     return `<button class="issue" style="--st:${SERVICES[k].color}" data-issue="${k}" ${dis()}>
-      <span class="issue-group">${esc(group)}</span><span class="issue-title">${esc(title)}</span>
+      <span class="issue-group">${esc(group)}</span><span class="issue-title">${esc(title)}</span>${desc ? `<span class="issue-desc">${esc(desc)}</span>` : ''}
       <span class="issue-meta"><span>Next <b>${esc(ticketId(k, q.nextSeq))}</b></span><span>${q.waiting.length} waiting</span></span></button>`;
   };
   const [last, ...earlier] = issuedHere;
@@ -520,11 +541,11 @@ function screenerHTML() {
     : `<div class="ticket blank"><div class="lbl">Ticket</div><p>Tap a service. The new number shows here in large print so the patient can see it.</p></div>`;
   const history = earlier.length ? `<div class="issued"><h3 class="lbl">Issued earlier on this device</h3>${earlier.map(i =>
     `<div class="issued-row"><b>${esc(i.ticket)}</b><span>${esc(i.label)}</span><span class="t">${esc(i.time)}</span></div>`).join('')}</div>` : '';
-  return `<div class="screen screener-grid">
+  return `<div class="screen triage-grid">
     <section class="card">
       <div class="card-head"><h2>Issue a number</h2><p>Tap the service the patient needs. The number goes straight to that station.</p></div>
       <div class="issue-grid">
-        ${tile('D', 'Doctor', 'Doctor visit')}${tile('BT', 'Nurse', 'Blood test')}${tile('P', 'Nurse', 'Procedure')}
+        ${tile('D', 'Doctor', 'Doctor visit')}${tile('BT', 'Nurse', 'Blood test')}${tile('P', 'Nurse', 'Procedure', 'UBT, CDM, DRP/DFS, dressings, etc.')}
         ${tile('M', 'Nurse', 'Medical exam')}${tile('PT', 'Physiotherapy', 'Physiotherapist')}${tile('Den', 'Dental', 'Dentist')}
       </div>
     </section>
@@ -533,14 +554,40 @@ function screenerHTML() {
 }
 
 function stationHTML(k) {
-  const s = STATIONS[k], r = myRoom[k], cur = state.stations[k][r];
+  const s = STATIONS[k], r = myRoom[k];
   const track = k === 'Nurse' ? nurseTrack : s.tracks[0];
   const waiting = state.queues[track].waiting, next = waiting[0];
-  const roomPicker = s.counters > 1 ? `<div class="rooms"><span class="lbl">This device is</span>
-    <div class="seg" role="group" aria-label="Which counter is this device?">${roomIds(k).map(id => {
-      const a = state.stations[k][id].active;
-      return `<button class="seg-btn" data-room="${id}" data-station="${k}" aria-pressed="${id === r}"><b>Counter ${id.slice(1)}</b><small class="${a ? 'mono' : ''}">${esc(a || 'Free')}</small></button>`;
-    }).join('')}</div></div>` : '';
+  // What a counter button says: whether another device has it open, and who it is serving.
+  const counterStatus = (id) => {
+    const a = state.stations[k][id].active, others = othersAt(k, id);
+    if (id === r) return others ? 'Also open elsewhere' : 'This device';
+    if (others) return a ? `In use · ${a}` : 'In use';
+    return a ? `Serving ${a}` : 'Not in use';
+  };
+  const counterInUse = (id) => id !== r && (othersAt(k, id) > 0 || !!state.stations[k][id].active);
+  const roomPicker = s.counters > 1 && r ? `<div class="rooms"><span class="lbl">This device is</span>
+    <div class="seg" role="group" aria-label="Which counter is this device?">${roomIds(k).map(id =>
+      `<button class="seg-btn${counterInUse(id) || (id === r && othersAt(k, id)) ? ' taken' : ''}" data-room="${id}" data-station="${k}" aria-pressed="${id === r}"><b>Counter ${id.slice(1)}</b><small>${esc(counterStatus(id))}</small></button>`).join('')}</div></div>` : '';
+  const queueCard = () => {
+    const shown = waiting.slice(0, 12);
+    const list = waiting.length
+      ? `<ol class="queue">${shown.map((n, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="pos">${i + 1}</span><b>${esc(n)}</b>${i === 0 ? '<span class="tag">Next</span>' : ''}</li>`).join('')}</ol>
+         ${waiting.length > shown.length ? `<p class="more">+ ${waiting.length - shown.length} more</p>` : ''}`
+      : '<p class="empty">No one waiting.</p>';
+    return `<section class="card"><h3 class="side-h">Waiting${k === 'Nurse' ? ' · ' + esc(SERVICES[track].label) : ''}<span class="count">${waiting.length}</span></h3>${list}</section>`;
+  };
+  if (!r) return `<div class="screen station-grid" style="--st:${s.color}">
+    <section class="card station-main">
+      <div><div class="eyebrow"><span class="sw"></span>${esc(s.name)}</div><h2 class="pick-title">Which counter are you at?</h2>
+        <p class="hint left">Each counter calls its own patients. Pick a counter that is <b>not in use</b>, so you don't share one with someone else. This device remembers your choice.</p></div>
+      <div class="pick-grid">${roomIds(k).map(id => `<button class="pick${counterInUse(id) ? ' taken' : ''}" data-room="${id}" data-station="${k}">
+        <b>Counter ${id.slice(1)}</b><small>${esc(counterStatus(id))}</small></button>`).join('')}</div>
+    </section>
+    <aside class="side">${queueCard()}</aside>
+  </div>`;
+  const cur = state.stations[k][r];
+  const clash = othersAt(k, r) ? `<div class="clash" role="alert"><div><b>Counter ${r.slice(1)} is also open on another device.</b> Both screens control the same patients. If someone else is using it, switch to a free counter.</div>
+    <button class="btn" data-change-counter="${k}">Change counter</button></div>` : '';
   const trackBar = k === 'Nurse' ? `<div class="seg wide" role="group" aria-label="Nurse queue">${s.tracks.map(t =>
     `<button class="seg-btn" data-track="${t}" aria-pressed="${t === nurseTrack}"><b>${esc(SERVICES[t].label)}</b><small>${state.queues[t].waiting.length} waiting</small></button>`).join('')}</div>` : '';
   const serving = cur.active
@@ -555,11 +602,6 @@ function stationHTML(k) {
        <div class="actions one">${next
          ? `<button class="btn-xl primary" data-call="${k}" ${dis()}>Call next patient <span class="mono">${esc(next)}</span></button>`
          : `<button class="btn-xl off" disabled>No one waiting</button>`}</div>`;
-  const shown = waiting.slice(0, 12);
-  const queue = waiting.length
-    ? `<ol class="queue">${shown.map((n, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="pos">${i + 1}</span><b>${esc(n)}</b>${i === 0 ? '<span class="tag">Next</span>' : ''}</li>`).join('')}</ol>
-       ${waiting.length > shown.length ? `<p class="more">+ ${waiting.length - shown.length} more</p>` : ''}`
-    : '<p class="empty">No one waiting.</p>';
   const holds = cur.hold.length
     ? cur.hold.map(n => `<div class="hold-row"><b>${esc(n)}</b><button class="btn" data-recall="${esc(n)}" data-station="${k}" ${busy || cur.active ? 'disabled' : ''}>Recall</button></div>`).join('')
       + (cur.active ? '<p class="note">Clear the current number to recall someone.</p>' : '')
@@ -570,10 +612,10 @@ function stationHTML(k) {
         <div><div class="eyebrow"><span class="sw"></span>${esc(s.name)}</div><h2>${esc(roomName(k, r))}</h2></div>
         ${roomPicker}
       </div>
-      ${trackBar}${serving}
+      ${clash}${trackBar}${serving}
     </section>
     <aside class="side">
-      <section class="card"><h3 class="side-h">Waiting${k === 'Nurse' ? ' · ' + esc(SERVICES[track].label) : ''}<span class="count">${waiting.length}</span></h3>${queue}</section>
+      ${queueCard()}
       <section class="card hold-card"><h3 class="side-h">On hold<span class="count">${cur.hold.length}</span></h3>${holds}</section>
     </aside>
   </div>`;
@@ -605,14 +647,24 @@ function boardHTML() {
   </section>`;
 }
 
+function updatePresence(force) {
+  const st = TABS.find(t => t.id === currentTab)?.station;
+  const want = auth.currentUser && st && myRoom[st] ? `presence/${st}/${myRoom[st]}/${deviceId}` : null;
+  if (want === presencePath && !force) return;
+  if (presencePath) { const old = ref(db, presencePath); onDisconnect(old).cancel().catch(() => {}); remove(old).catch(() => {}); }
+  presencePath = want;
+  if (want) { const r = ref(db, want); onDisconnect(r).remove().catch(() => {}); set(r, { since: serverTimestamp() }).catch(() => {}); }
+}
+
 function render() {
   detectCalls();
+  updatePresence();
   $('#tabs').innerHTML = TABS.map(t => {
     const st = t.station && STATIONS[t.station];
     return `<button class="tab" role="tab" aria-selected="${t.id === currentTab}" data-tab="${t.id}"${st ? ` style="--st:${st.color}"` : ''}>${st ? '<span class="sw"></span>' : ''}${esc(t.label)}${st ? `<span class="count">${waitingFor(t.station)}</span>` : ''}</button>`;
   }).join('');
   const tab = TABS.find(t => t.id === currentTab);
-  $('#main').innerHTML = currentTab === 'screener' ? screenerHTML() : currentTab === 'board' ? boardHTML() : stationHTML(tab.station);
+  $('#main').innerHTML = currentTab === 'triage' ? triageHTML() : currentTab === 'board' ? boardHTML() : stationHTML(tab.station);
   document.body.classList.toggle('tv', tvMode && currentTab === 'board');
 }
 
@@ -624,7 +676,7 @@ document.addEventListener('click', (e) => {
   if (b.id === 'open-reset') { $('#reset-input').value = ''; $('#reset-confirm').disabled = true; $('#reset-modal').hidden = false; $('#reset-input').focus(); return; }
   if (b.id === 'reset-cancel') { $('#reset-modal').hidden = true; return; }
   if (b.id === 'reset-confirm') { $('#reset-modal').hidden = true; resetAll(); return; }
-  if (b.id === 'signout') { signOut(auth); return; }
+  if (b.id === 'signout') { if (presencePath) { remove(ref(db, presencePath)).catch(() => {}); presencePath = null; } signOut(auth); return; }
   if (b.id === 'sound') {
     soundOn = !soundOn;
     if (soundOn) {
@@ -640,7 +692,12 @@ document.addEventListener('click', (e) => {
     render(); return;
   }
   if (b.dataset.issue) return issueTicket(b.dataset.issue);
-  if (b.dataset.room) { myRoom[b.dataset.station] = b.dataset.room; lsSet('cq_room_' + b.dataset.station, b.dataset.room); history.replaceState(null, '', tabHash(currentTab)); render(); return; }
+  if (b.dataset.room) {
+    const k = b.dataset.station, r = b.dataset.room;
+    if (r !== myRoom[k] && othersAt(k, r) && !confirm(`Counter ${r.slice(1)} is already open on another device. Only use it if you are sharing that counter on purpose. Use Counter ${r.slice(1)} here too?`)) return;
+    myRoom[k] = r; lsSet('cq_room_' + k, r); history.replaceState(null, '', tabHash(currentTab)); render(); return;
+  }
+  if (b.dataset.changeCounter) { myRoom[b.dataset.changeCounter] = null; lsSet('cq_room_' + b.dataset.changeCounter, ''); history.replaceState(null, '', tabHash(currentTab)); render(); return; }
   if (b.dataset.track) { nurseTrack = b.dataset.track; lsSet('cq_nurse_track', nurseTrack); render(); return; }
   if (b.dataset.call) return callNext(b.dataset.call);
   if (b.dataset.hold) return putOnHold(b.dataset.hold);
@@ -660,12 +717,14 @@ $('#login').addEventListener('submit', async (e) => {
 });
 
 // ---------- connect ----------
-let unsub = null;
+let unsub = null, unsubPresence = null;
 onAuthStateChanged(auth, (user) => {
   $('#login').hidden = !!user; $('#app').hidden = !user; $('#signout').hidden = !user; $('#open-reset').hidden = !user;
   if (unsub) { unsub(); unsub = null; }
-  if (!user) { setStatus('loading', 'Signed out'); document.body.classList.remove('tv'); return; }
+  if (unsubPresence) { unsubPresence(); unsubPresence = null; }
+  if (!user) { setStatus('loading', 'Signed out'); document.body.classList.remove('tv'); presencePath = null; return; }
   render();
+  unsubPresence = onValue(ref(db, 'presence'), (snap) => { presence = snap.val() || {}; if (!busy) render(); }, () => {});
   unsub = onValue(stateRef, (snap) => {
     state = norm(snap.val());
     // The first snapshot is the starting point, not a fresh call, so don't announce it.
@@ -675,6 +734,7 @@ onAuthStateChanged(auth, (user) => {
 });
 onValue(ref(db, '.info/connected'), (snap) => {
   if (auth.currentUser) setStatus(snap.val() ? 'live' : 'error', snap.val() ? 'Live' : 'Offline, reconnecting…');
+  if (snap.val() && auth.currentUser) updatePresence(true);   // the server dropped our entry while we were offline
 });
 </script>
 </body>
