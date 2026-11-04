@@ -11,7 +11,7 @@
 :root {
   --bg: #f1f5f6; --surface: #ffffff; --surface-2: #f5f8f9; --line: #dce4e7; --line-2: #c3cfd3;
   --fg: #10232a; --muted: #56676d; --accent: #0b6e78; --ok: #1b7a49;
-  --doc: #1b7a49; --nurse: #5a6872; --physio: #2358b6; --dental: #b5530d;
+  --doc: #1b7a49; --nurse: #5a6872; --physio: #2358b6; --dental: #b5530d; --ari: #a61e4d;
   --hold-bg: #fff7e0; --hold-line: #ebd28a; --hold-fg: #6e4e00; --danger: #b42318;
   --shadow: 0 1px 2px rgba(16, 35, 42, .05), 0 6px 20px rgba(16, 35, 42, .06);
   --font-body: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
@@ -304,6 +304,7 @@ const SERVICES = {
   M:   { label: 'Medical Exam',    color: 'var(--nurse)' },
   PT:  { label: 'Physiotherapist', color: 'var(--physio)' },
   Den: { label: 'Dentist',         color: 'var(--dental)' },
+  ARI: { label: 'ARI',             color: 'var(--ari)' },
 };
 // counters: how many people can serve this station at the same time. Each device
 // picks its counter, and every counter calls its own next patient from the shared queue.
@@ -312,6 +313,7 @@ const STATIONS = {
   Nurse: { name: 'Nurse',   room: 'Nurse Station',       tracks: ['BT', 'P', 'M'], color: 'var(--nurse)',  tab: 'nurse',  counters: 3 },
   PT:    { name: 'Physio',  room: 'Physiotherapy',       tracks: ['PT'],           color: 'var(--physio)', tab: 'physio', counters: 3 },
   Den:   { name: 'Dentist', room: 'Dental',              tracks: ['Den'],          color: 'var(--dental)', tab: 'dental', counters: 3 },
+  ARI:   { name: 'ARI',     room: 'ARI',                 tracks: ['ARI'],          color: 'var(--ari)',    tab: 'ari',    counters: 3 },
 };
 // Counter keys are "r1", "r2"... because Firebase turns purely numeric keys into arrays.
 const roomIds = (k) => Array.from({ length: STATIONS[k].counters }, (_, i) => 'r' + (i + 1));
@@ -492,8 +494,8 @@ function say(text) {
   if (!('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(text); u.rate = 0.9; speechSynthesis.speak(u);
 }
-// "BT-004" is read as "B T 4"; longer prefixes like "Den" are read as a word.
-const spoken = (t) => { const [p, n] = t.split('-'); return `${p.length <= 2 ? p.split('').join(' ') : p} ${parseInt(n, 10)}`; };
+// All-capital prefixes are spelled out ("ARI-004" is read as "A R I 4"); "Den" is read as a word.
+const spoken = (t) => { const [p, n] = t.split('-'); return `${/^[A-Z]+$/.test(p) ? p.split('').join(' ') : p} ${parseInt(n, 10)}`; };
 function announce(calls) {
   if (!soundOn) return;
   chime();
@@ -546,7 +548,7 @@ function triageHTML() {
       <div class="card-head"><h2>Issue a number</h2><p>Tap the service the patient needs. The number goes straight to that station.</p></div>
       <div class="issue-grid">
         ${tile('D', 'Doctor', 'Doctor visit')}${tile('BT', 'Nurse', 'Blood test')}${tile('P', 'Nurse', 'Procedure', 'UBT, CDM, DRP/DFS, dressings, etc.')}
-        ${tile('M', 'Nurse', 'Medical exam')}${tile('PT', 'Physiotherapy', 'Physiotherapist')}${tile('Den', 'Dental', 'Dentist')}
+        ${tile('M', 'Nurse', 'Medical exam')}${tile('PT', 'Physiotherapy', 'Physiotherapist')}${tile('Den', 'Dental', 'Dentist')}${tile('ARI', 'ARI', 'ARI queue')}
       </div>
     </section>
     <aside class="card ticket-card">${ticket}${history}</aside>
