@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="build" content="__BUILD__">
 <title>Clinic Queue</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -124,6 +125,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .queue li .ptag.P { background: var(--prio); }
 .queue li .unpri { border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 4px; min-height: 0; }
 .queue li { flex-wrap: wrap; }
+.queue li .qcall { min-height: 34px; padding: 4px 12px; font-size: 14px; }
+.queue li .t + .qcall, .queue li b + .qcall { margin-left: auto; }
 .queue li .pwrap { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .btn-xl.primary.pri-P { background: var(--prio); }
 .btn-xl.primary.pri-U { background: var(--urgent); }
@@ -758,7 +761,7 @@ function stationHTML(k) {
   const queueCard = () => {
     const shown = waiting.slice(0, 12);
     const list = waiting.length
-      ? `<ol class="queue">${shown.map((w, i) => `<li class="${i === 0 ? 'first' : ''}${w.pri ? ' pri-' + w.pri.level : ''}"><span class="pos">${i + 1}</span><b>${esc(w.t)}</b>${w.enteredAt ? `<span class="t" title="Entered the clinic">In ${esc(fmtTime(w.enteredAt))}</span>` : ''}${i === 0 ? '<span class="tag">Next</span>' : ''}${w.pri ? `<span class="pwrap">${ptag(w)}<button class="unpri" title="Remove priority" aria-label="Remove priority from ${esc(w.t)}" data-unpri="${esc(w.t)}" data-k="${track}" ${dis()}>×</button></span>` : ''}</li>`).join('')}</ol>
+      ? `<ol class="queue">${shown.map((w, i) => `<li class="${i === 0 ? 'first' : ''}${w.pri ? ' pri-' + w.pri.level : ''}"><span class="pos">${i + 1}</span><b>${esc(w.t)}</b>${w.enteredAt ? `<span class="t" title="Entered the clinic">In ${esc(fmtTime(w.enteredAt))}</span>` : ''}${i === 0 ? '<span class="tag">Next</span>' : ''}${r && i > 0 ? `<button class="btn qcall" data-call-now="${esc(w.t)}" data-station="${k}" aria-label="Call ${esc(w.t)} now" ${busy || state.stations[k][r].active ? 'disabled' : ''}>Call</button>` : ''}${w.pri ? `<span class="pwrap">${ptag(w)}<button class="unpri" title="Remove priority" aria-label="Remove priority from ${esc(w.t)}" data-unpri="${esc(w.t)}" data-k="${track}" ${dis()}>×</button></span>` : ''}</li>`).join('')}</ol>
          ${waiting.length > shown.length ? `<p class="more">+ ${waiting.length - shown.length} more</p>` : ''}`
       : '<p class="empty">No one waiting.</p>';
     return `<section class="card"><h3 class="side-h">Waiting${k === 'Nurse' ? ' · ' + esc(SERVICES[track].label) : ''}<span class="count">${waiting.length}</span></h3>${list}</section>`;
@@ -913,6 +916,27 @@ document.addEventListener('click', (e) => {
 // Browsers only allow sound after someone has tapped the page once.
 document.addEventListener('pointerdown', () => { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {} });
 setInterval(() => { const st = TABS.find(t => t.id === currentTab)?.station; if (st && myRoom[st] && urgentFor(st).length) chime(); }, 8000);
+// ---------- auto-update ----------
+// Every minute, check whether a newer version has been deployed. If so, reload as soon as
+// it is safe (nothing being typed, no dialog open, not in TV full screen), so no screen
+// keeps running an old version that could overwrite the queue.
+const BUILD = document.querySelector('meta[name="build"]').content;
+const UNSTAMPED = '__' + 'BUILD__';                        // split so the deploy step doesn't stamp it
+let updateWaiting = false;
+const safeToReload = () => !busy && !document.fullscreenElement && $('#reset-modal').hidden
+  && !(document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName));
+async function checkForUpdate() {
+  if (BUILD === UNSTAMPED) return;                       // local copy, not a deployed build
+  try {
+    const html = await fetch(location.pathname + '?v=' + Date.now(), { cache: 'no-store' }).then(r => r.text());
+    const live = (html.match(/<meta name="build" content="([^"]+)"/) || [])[1];
+    if (live && live !== UNSTAMPED && live !== BUILD) updateWaiting = true;
+  } catch {}
+  if (updateWaiting && safeToReload()) location.reload();
+}
+setInterval(checkForUpdate, 60000);
+setInterval(() => { if (updateWaiting && safeToReload()) location.reload(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && tvMode) { tvMode = false; render(); } });
 $('#reset-input').addEventListener('input', (e) => { $('#reset-confirm').disabled = e.target.value.trim() !== 'RESET'; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#reset-modal').hidden = true; });
