@@ -424,7 +424,9 @@ function norm(raw) {
     out.stations[k] = {};
     for (const r of roomIds(k)) {
       const rr = ss[r] || {};
-      out.stations[k][r] = { active: rr.active || null, hold: rr.hold ? Object.values(rr.hold) : [] };
+      // A screen on an old version could save a whole queue entry instead of its number; keep just the number.
+      const num = (v) => v && typeof v === 'object' ? (v.t || null) : (v || null);
+      out.stations[k][r] = { active: num(rr.active), hold: (rr.hold ? Object.values(rr.hold) : []).map(num).filter(Boolean) };
     }
   }
   return out;
