@@ -101,6 +101,40 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .draft .ticket-num { margin: 6px 0 2px; }
 .draft-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .draft-actions .btn-xl { min-height: 60px; font-size: 18px; }
+:root { --urgent: #c4161c; --prio: #c25e00; }
+@media (prefers-color-scheme: dark) { :root { --urgent: #ff5a5f; --prio: #ff9d3d; } }
+.draft.pri-U { border-color: var(--urgent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--urgent) 25%, transparent); }
+.draft.pri-P { border-color: var(--prio); }
+.pbadge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; letter-spacing: .04em; color: #fff; border-radius: 99px; padding: 3px 11px; align-self: center; }
+.pbadge.U { background: var(--urgent); }
+.pbadge.P { background: var(--prio); }
+.pri-toggle { border: 1px dashed var(--line-2); background: transparent; color: var(--muted); border-radius: 10px; padding: 8px 12px; font-weight: 700; font-size: 14px; min-height: 40px; }
+.pri-panel { text-align: left; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--surface); }
+.pri-panel .lbl { margin-top: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 2px solid var(--c); background: var(--surface); color: var(--fg); border-radius: 99px; padding: 6px 12px; font-size: 14px; font-weight: 700; min-height: 38px; }
+.chip[aria-pressed="true"] { background: var(--c); color: #fff; }
+.chip.clear { --c: var(--line-2); }
+.queue li.pri-P { border: 2px solid var(--prio); }
+.queue li.pri-U { border: 2px solid var(--urgent); background: color-mix(in srgb, var(--urgent) 10%, var(--surface)); }
+.queue li .ptag { font-size: 12px; font-weight: 800; color: #fff; border-radius: 99px; padding: 2px 9px; white-space: nowrap; }
+.queue li .ptag.U { background: var(--urgent); }
+.queue li .ptag.P { background: var(--prio); }
+.queue li .unpri { border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 4px; min-height: 0; }
+.queue li { flex-wrap: wrap; }
+.queue li .pwrap { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.btn-xl.primary.pri-P { background: var(--prio); }
+.btn-xl.primary.pri-U { background: var(--urgent); }
+.next-pri { display: block; margin-top: 4px; font-weight: 800; }
+.next-pri.U { color: var(--urgent); }
+.next-pri.P { color: var(--prio); }
+.urgent-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; background: var(--urgent); color: #fff; border-radius: 12px; padding: 14px 16px; animation: urg 1.2s ease-in-out infinite; }
+.urgent-alert b.mono { font-size: 22px; }
+.urgent-alert .row { gap: 8px; }
+.urgent-alert .btn { background: #fff; color: var(--urgent); border-color: #fff; }
+.urgent-alert .btn.ghost { background: transparent; color: #fff; }
+@keyframes urg { 50% { filter: brightness(1.18); } }
+.tab .count.pri { background: var(--urgent); color: #fff; border-color: var(--urgent); }
 .ticket { container-type: inline-size; border-radius: 14px; padding: 22px 18px; text-align: center; background: var(--surface-2); border: 3px solid var(--st); }
 .ticket .lbl { color: var(--fg); }
 .ticket-num { font-family: var(--font-num); font-weight: 700; font-size: 56px; font-size: clamp(40px, 22cqi, 96px); line-height: 1.05; margin: 10px 0 6px; letter-spacing: .02em; }
@@ -243,6 +277,7 @@ input { font: inherit; padding: 11px 12px; border: 1px solid var(--line-2); bord
 @media (prefers-reduced-motion: reduce) {
   .issue, .ticket.fresh, .draft.fresh { animation: none; transition: none; }
   .brow.flash { animation: none; background: var(--st); }
+  .urgent-alert { animation: none; }
 }
 </style>
 </head>
@@ -331,6 +366,13 @@ const STATIONS = {
 const roomIds = (k) => Array.from({ length: STATIONS[k].counters }, (_, i) => 'r' + (i + 1));
 const roomName = (k, r) => STATIONS[k].counters > 1 ? `${STATIONS[k].room} · Counter ${r.slice(1)}` : STATIONS[k].room;
 const ticketId = (prefix, n) => `${prefix}-${String(n).padStart(3, '0')}`;
+// Priority reasons shown on the held card at triage. Urgent = alert the counters now;
+// Priority = front of the queue. Agree this list with the doctor-in-charge.
+const PRIORITY = {
+  U: { label: 'Urgent', reasons: ['Chest pain', 'Breathless', 'Faint / confused', 'Stroke signs', 'Severe bleeding / allergy'] },
+  P: { label: 'Priority', reasons: ['Fever ≥ 39°C', 'Fever, high-risk patient', 'Child under 3 unwell', 'Severe pain', "Can't keep fluids down", 'Abnormal BP / glucose', 'Other (staff judgement)'] },
+};
+const priRank = (w) => w.pri ? (w.pri.level === 'U' ? 0 : 1) : 2;
 const TABS = [
   { id: 'triage', label: 'Triage' },
   ...Object.entries(STATIONS).map(([k, s]) => ({ id: s.tab, label: s.name, station: k })),
@@ -358,6 +400,7 @@ function tick() {
 }
 tick(); setInterval(tick, 10000);
 
+const normPri = (p) => p && PRIORITY[p.level] ? { level: p.level, reason: p.reason || '', at: p.at || 0, ack: !!p.ack } : null;
 // Firebase drops empty arrays and null values, so fill in the gaps on every read.
 function norm(raw) {
   const s = raw || {}, out = { queues: {}, stations: {} };
@@ -368,9 +411,9 @@ function norm(raw) {
       // Waiting patients, ordered by when they entered the clinic (oldest first).
       // Older data stored plain ticket strings; those keep their place at the front.
       waiting: (qq.waiting ? Object.values(qq.waiting) : []).map(w => typeof w === 'string'
-        ? { t: w, createdAt: 0, enteredAt: 0 } : { t: w.t, createdAt: w.createdAt || 0, enteredAt: w.enteredAt || 0 }),
+        ? { t: w, createdAt: 0, enteredAt: 0, pri: null } : { t: w.t, createdAt: w.createdAt || 0, enteredAt: w.enteredAt || 0, pri: normPri(w.pri) }),
       // Numbers issued at triage but not sent to the counters yet.
-      drafts: (qq.drafts ? Object.values(qq.drafts) : []).map(d => ({ t: d.t, createdAt: d.createdAt || 0 })),
+      drafts: (qq.drafts ? Object.values(qq.drafts) : []).map(d => ({ t: d.t, createdAt: d.createdAt || 0, pri: normPri(d.pri) })),
       // Cancelled numbers, handed out again (lowest first) before new ones.
       recycled: (qq.recycled ? Object.values(qq.recycled) : []).map(Number).sort((a, b) => a - b),
     };
@@ -411,6 +454,7 @@ const deviceId = lsGet('cq_device', null) || (() => { const id = 'd' + Math.rand
 let presence = {}, presencePath = null;
 const othersAt = (k, r) => Object.keys((presence[k] || {})[r] || {}).filter(id => id !== deviceId).length;
 let state = norm(null), busy = false, synced = false;
+const priOpen = new Set();                // held cards whose priority picker is open on this device
 let freshDraft = null;                     // the number this device just issued, for the pop animation
 let serverOffset = 0;                      // server clock minus this device's clock
 const nowMs = () => Date.now() + serverOffset;
@@ -474,13 +518,43 @@ const issueTicket = (prefix) => run(async () => {
   });
   freshDraft = { t: ticket, at: Date.now() };
 }).then(() => { if (matchMedia('(max-width: 860px)').matches) $('.draft')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
-const putInQueue = (q, entry) => { q.waiting.push(entry); q.waiting.sort((a, b) => a.enteredAt - b.enteredAt); return q.waiting.indexOf(entry); };
+// Queue order: urgent first, then priority, then everyone else; within each group,
+// whoever entered the clinic first.
+const sortQueue = (q) => q.waiting.sort((a, b) => priRank(a) - priRank(b) || a.enteredAt - b.enteredAt);
+const putInQueue = (q, entry) => { q.waiting.push(entry); sortQueue(q); return q.waiting.indexOf(entry); };
+const setDraftPriority = (prefix, ticket, level, reason) => run(async () => {
+  await mutate((s) => {
+    const d = s.queues[prefix].drafts.find(x => x.t === ticket); if (!d) return;
+    d.pri = level ? { level, reason, at: nowMs(), ack: false } : null;
+  });
+  priOpen.delete(ticket);
+});
+const removePriority = (prefix, ticket) => run(async () => {
+  const ok = await mutate((s) => {
+    const q = s.queues[prefix], w = q.waiting.find(x => x.t === ticket); if (!w || !w.pri) return false;
+    w.pri = null; sortQueue(q); return true;
+  });
+  if (ok) toast(`${ticket} is no longer priority.`);
+});
+const ackUrgent = (ticket) => run(async () => {
+  await mutate((s) => { for (const q of Object.values(s.queues)) { const w = q.waiting.find(x => x.t === ticket); if (w && w.pri) w.pri.ack = true; } });
+});
+// Call one specific (urgent) number to this counter, ahead of the queue.
+const callSpecific = (k, ticket) => { const r = myRoom[k]; return run(async () => {
+  const res = await mutate((s) => {
+    const st = s.stations[k][r]; if (st.active) return 'busy';
+    for (const t of STATIONS[k].tracks) { const q = s.queues[t], i = q.waiting.findIndex(x => x.t === ticket); if (i >= 0) { q.waiting.splice(i, 1); st.active = ticket; return 'ok'; } }
+    return 'gone';
+  });
+  if (res === 'busy') toast('Press "I have called this number" first, or put the current patient on hold.');
+  else if (res === 'gone') toast(`${ticket} has already been called.`);
+}); };
 const enterClinic = (prefix, ticket) => run(async () => {
   const ahead = await mutate((s) => {
     const q = s.queues[prefix], i = q.drafts.findIndex(d => d.t === ticket);
     if (i < 0) return null;
     const [d] = q.drafts.splice(i, 1);
-    return putInQueue(q, { t: d.t, createdAt: d.createdAt, enteredAt: nowMs() });
+    return putInQueue(q, { t: d.t, createdAt: d.createdAt, enteredAt: nowMs(), pri: d.pri });
   });
   if (ahead === null) return toast(`${ticket} is no longer held at triage.`);
   toast(`${ticket} sent to ${SERVICES[prefix].label} · ${ahead === 0 ? 'first in line' : `${ahead} ahead`}.`, 'Undo', () => undoEnter(prefix, ticket));
@@ -490,7 +564,7 @@ const undoEnter = (prefix, ticket) => run(async () => {
     const q = s.queues[prefix], i = q.waiting.findIndex(w => w.t === ticket);
     if (i < 0) return false;
     const [w] = q.waiting.splice(i, 1);
-    q.drafts.push({ t: w.t, createdAt: w.createdAt }); return true;
+    q.drafts.push({ t: w.t, createdAt: w.createdAt, pri: w.pri ? { ...w.pri, ack: false } : null }); return true;
   });
   if (!ok) toast(`Can't undo: ${ticket} has already been called.`);
 });
@@ -617,13 +691,19 @@ function triageHTML() {
   };
   const drafts = Object.keys(SERVICES).flatMap(k => state.queues[k].drafts.map(d => ({ ...d, k })))
     .sort((a, b) => b.createdAt - a.createdAt);
+  const priPanel = (d) => `<div class="pri-panel">${Object.entries(PRIORITY).map(([lv, g]) =>
+      `<span class="lbl">${esc(g.label)}${lv === 'U' ? ' · counters are alerted' : ' · front of the queue'}</span><div class="chips">${g.reasons.map(rs =>
+        `<button class="chip" style="--c:var(${lv === 'U' ? '--urgent' : '--prio'})" data-pri="${lv}" data-reason="${esc(rs)}" data-t="${esc(d.t)}" data-k="${d.k}" aria-pressed="${!!d.pri && d.pri.level === lv && d.pri.reason === rs}" ${dis()}>${esc(rs)}</button>`).join('')}</div>`).join('')}
+      <div class="chips">${d.pri ? `<button class="chip clear" data-pri="" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Not priority</button>` : ''}<button class="chip clear" data-pri-toggle="${esc(d.t)}">Close</button></div></div>`;
   const draftCards = drafts.length
-    ? `<div class="drafts" aria-live="polite">${drafts.map(d => `<div class="draft${freshDraft && freshDraft.t === d.t && Date.now() - freshDraft.at < 1500 ? ' fresh' : ''}" style="--st:${SERVICES[d.k].color}">
+    ? `<div class="drafts" aria-live="polite">${drafts.map(d => `<div class="draft${freshDraft && freshDraft.t === d.t && Date.now() - freshDraft.at < 1500 ? ' fresh' : ''}${d.pri ? ' pri-' + d.pri.level : ''}" style="--st:${SERVICES[d.k].color}">
         <div class="draft-top"><span class="lbl">Held · not sent yet</span>${d.createdAt ? `<span class="t">Issued ${esc(fmtTime(d.createdAt))}</span>` : ''}</div>
         <div class="ticket-num">${esc(d.t)}</div>
         <div class="ticket-svc">${esc(SERVICES[d.k].label)}</div>
+        ${d.pri ? `<span class="pbadge ${d.pri.level}">${esc(PRIORITY[d.pri.level].label.toUpperCase())} · ${esc(d.pri.reason)}</span>` : ''}
         <div class="draft-actions">
-          <button class="btn-xl primary" data-enter="${esc(d.t)}" data-k="${d.k}" ${dis()}>Patient has entered the clinic</button>
+          ${priOpen.has(d.t) ? priPanel(d) : `<button class="pri-toggle" data-pri-toggle="${esc(d.t)}">${d.pri ? 'Change priority' : 'Mark as priority…'}</button>`}
+          <button class="btn-xl primary${d.pri ? ' pri-' + d.pri.level : ''}" data-enter="${esc(d.t)}" data-k="${d.k}" ${dis()}>${d.pri && d.pri.level === 'U' ? 'Patient has entered · alert counters' : 'Patient has entered the clinic'}</button>
           <button class="btn" data-recycle="${esc(d.t)}" data-k="${d.k}" ${dis()}>Cancel / Recycle</button>
         </div></div>`).join('')}</div>`
     : `<div class="ticket blank"><div class="lbl">Nothing held</div><p>Tap a service. The number is held here until the patient enters the clinic. Counters don't see it until then.</p></div>`;
@@ -639,10 +719,18 @@ function triageHTML() {
   </div>`;
 }
 
+// Urgent patients waiting for this station that no one has acknowledged yet.
+const urgentFor = (k) => STATIONS[k].tracks.flatMap(t => state.queues[t].waiting.filter(w => w.pri && w.pri.level === 'U' && !w.pri.ack).map(w => ({ ...w, track: t })));
+function urgentAlerts(k, serving) {
+  return urgentFor(k).map(w => `<div class="urgent-alert" role="alert"><div>URGENT <b class="mono">${esc(w.t)}</b> · ${esc(w.pri.reason)}<br><small>${esc(SERVICES[w.track].label)} · entered ${esc(fmtTime(w.enteredAt))}. See this patient now.</small></div>
+    <div class="row"><button class="btn" data-call-now="${esc(w.t)}" data-station="${k}" ${busy || serving ? 'disabled' : ''}>Call now</button><button class="btn ghost" data-ack="${esc(w.t)}" ${dis()}>Acknowledge</button></div></div>`).join('')
+    + (urgentFor(k).length && serving ? '<p class="note">Put the current patient on hold or press "I have called this number" to call the urgent patient.</p>' : '');
+}
 function stationHTML(k) {
   const s = STATIONS[k], r = myRoom[k];
   const track = k === 'Nurse' ? nurseTrack : s.tracks[0];
-  const waiting = state.queues[track].waiting, next = waiting[0]?.t;
+  const waiting = state.queues[track].waiting, nextW = waiting[0], next = nextW?.t;
+  const ptag = (w) => w.pri ? `<span class="ptag ${w.pri.level}">${esc(PRIORITY[w.pri.level].label.toUpperCase())} · ${esc(w.pri.reason)}</span>` : '';
   // What a counter button says: whether another device has it open, and who it is serving.
   const counterStatus = (id) => {
     const a = state.stations[k][id].active, others = othersAt(k, id);
@@ -657,7 +745,7 @@ function stationHTML(k) {
   const queueCard = () => {
     const shown = waiting.slice(0, 12);
     const list = waiting.length
-      ? `<ol class="queue">${shown.map((w, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="pos">${i + 1}</span><b>${esc(w.t)}</b>${w.enteredAt ? `<span class="t" title="Entered the clinic">In ${esc(fmtTime(w.enteredAt))}</span>` : ''}${i === 0 ? '<span class="tag">Next</span>' : ''}</li>`).join('')}</ol>
+      ? `<ol class="queue">${shown.map((w, i) => `<li class="${i === 0 ? 'first' : ''}${w.pri ? ' pri-' + w.pri.level : ''}"><span class="pos">${i + 1}</span><b>${esc(w.t)}</b>${w.enteredAt ? `<span class="t" title="Entered the clinic">In ${esc(fmtTime(w.enteredAt))}</span>` : ''}${i === 0 ? '<span class="tag">Next</span>' : ''}${w.pri ? `<span class="pwrap">${ptag(w)}<button class="unpri" title="Remove priority" aria-label="Remove priority from ${esc(w.t)}" data-unpri="${esc(w.t)}" data-k="${track}" ${dis()}>×</button></span>` : ''}</li>`).join('')}</ol>
          ${waiting.length > shown.length ? `<p class="more">+ ${waiting.length - shown.length} more</p>` : ''}`
       : '<p class="empty">No one waiting.</p>';
     return `<section class="card"><h3 class="side-h">Waiting${k === 'Nurse' ? ' · ' + esc(SERVICES[track].label) : ''}<span class="count">${waiting.length}</span></h3>${list}</section>`;
@@ -684,9 +772,9 @@ function stationHTML(k) {
          <button class="btn-xl secondary" data-hold="${k}" ${dis()}>Put on hold</button>
        </div>`
     : `<div class="serving" aria-live="polite"><div class="lbl">Now serving</div><div class="big-num idle">—</div>
-        <p class="hint">${next ? `Ready. Next in line is <b>${esc(next)}</b>.` : 'No one is waiting right now.'}</p></div>
+        <p class="hint">${next ? `Ready. Next in line is <b>${esc(next)}</b>.${nextW.pri ? `<span class="next-pri ${nextW.pri.level}">${esc(PRIORITY[nextW.pri.level].label)} · ${esc(nextW.pri.reason)}</span>` : ''}` : 'No one is waiting right now.'}</p></div>
        <div class="actions one">${next
-         ? `<button class="btn-xl primary" data-call="${k}" ${dis()}>Call next patient <span class="mono">${esc(next)}</span></button>`
+         ? `<button class="btn-xl primary${nextW.pri ? ' pri-' + nextW.pri.level : ''}" data-call="${k}" ${dis()}>Call next patient <span class="mono">${esc(next)}</span></button>`
          : `<button class="btn-xl off" disabled>No one waiting</button>`}</div>`;
   const holds = cur.hold.length
     ? cur.hold.map(n => `<div class="hold-row"><b>${esc(n)}</b><button class="btn" data-recall="${esc(n)}" data-station="${k}" ${busy || cur.active ? 'disabled' : ''}>Recall</button></div>`).join('')
@@ -698,7 +786,7 @@ function stationHTML(k) {
         <div><div class="eyebrow"><span class="sw"></span>${esc(s.name)}</div><h2>${esc(roomName(k, r))}</h2></div>
         ${roomPicker}
       </div>
-      ${clash}${trackBar}${serving}
+      ${clash}${urgentAlerts(k, !!cur.active)}${trackBar}${serving}
     </section>
     <aside class="side">
       ${queueCard()}
@@ -747,7 +835,7 @@ function render() {
   updatePresence();
   $('#tabs').innerHTML = TABS.map(t => {
     const st = t.station && STATIONS[t.station];
-    return `<button class="tab" role="tab" aria-selected="${t.id === currentTab}" data-tab="${t.id}"${st ? ` style="--st:${st.color}"` : ''}>${st ? '<span class="sw"></span>' : ''}${esc(t.label)}${st ? `<span class="count">${waitingFor(t.station)}</span>` : ''}</button>`;
+    return `<button class="tab" role="tab" aria-selected="${t.id === currentTab}" data-tab="${t.id}"${st ? ` style="--st:${st.color}"` : ''}>${st ? '<span class="sw"></span>' : ''}${esc(t.label)}${st ? `<span class="count${t.station && STATIONS[t.station].tracks.some(tr => state.queues[tr].waiting.some(w => w.pri)) ? ' pri' : ''}">${waitingFor(t.station)}</span>` : ''}</button>`;
   }).join('');
   const tab = TABS.find(t => t.id === currentTab);
   $('#main').innerHTML = currentTab === 'triage' ? triageHTML() : currentTab === 'board' ? boardHTML() : stationHTML(tab.station);
@@ -779,6 +867,11 @@ document.addEventListener('click', (e) => {
   }
   if (b.dataset.issue) return issueTicket(b.dataset.issue);
   if (b.dataset.enter) return enterClinic(b.dataset.k, b.dataset.enter);
+  if (b.dataset.priToggle) { const t = b.dataset.priToggle; priOpen.has(t) ? priOpen.delete(t) : priOpen.add(t); render(); return; }
+  if (b.dataset.pri !== undefined && b.dataset.t) return setDraftPriority(b.dataset.k, b.dataset.t, b.dataset.pri || null, b.dataset.reason || '');
+  if (b.dataset.unpri) return removePriority(b.dataset.k, b.dataset.unpri);
+  if (b.dataset.ack) return ackUrgent(b.dataset.ack);
+  if (b.dataset.callNow) return callSpecific(b.dataset.station, b.dataset.callNow);
   if (b.dataset.recycle) return recycleDraft(b.dataset.k, b.dataset.recycle);
   if (b.dataset.room) {
     const k = b.dataset.station, r = b.dataset.room;
@@ -792,6 +885,10 @@ document.addEventListener('click', (e) => {
   if (b.dataset.done) return completeCurrent(b.dataset.done);
   if (b.dataset.recall) return recallNumber(b.dataset.station, b.dataset.recall);
 });
+// Station screens chime every 8 seconds while an urgent patient is unacknowledged.
+// Browsers only allow sound after someone has tapped the page once.
+document.addEventListener('pointerdown', () => { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {} });
+setInterval(() => { const st = TABS.find(t => t.id === currentTab)?.station; if (st && myRoom[st] && urgentFor(st).length) chime(); }, 8000);
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && tvMode) { tvMode = false; render(); } });
 $('#reset-input').addEventListener('input', (e) => { $('#reset-confirm').disabled = e.target.value.trim() !== 'RESET'; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#reset-modal').hidden = true; });
