@@ -115,6 +115,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .chip { border: 2px solid var(--c); background: var(--surface); color: var(--fg); border-radius: 99px; padding: 6px 12px; font-size: 14px; font-weight: 700; min-height: 38px; }
 .chip[aria-pressed="true"] { background: var(--c); color: #fff; }
 .chip.clear { --c: var(--line-2); }
+.pri-text { width: 100%; min-height: 44px; border: 2px solid var(--line-2); border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 16px; background: var(--surface); color: var(--fg); }
+.pri-text:focus { outline: none; border-color: var(--prio); }
 .queue li.pri-P { border: 2px solid var(--prio); }
 .queue li.pri-U { border: 2px solid var(--urgent); background: color-mix(in srgb, var(--urgent) 10%, var(--surface)); }
 .queue li .ptag { font-size: 12px; font-weight: 800; color: #fff; border-radius: 99px; padding: 2px 9px; white-space: nowrap; }
@@ -371,7 +373,7 @@ const ticketId = (prefix, n) => `${prefix}-${String(n).padStart(3, '0')}`;
 // Priority = front of the queue. Agree this list with the doctor-in-charge.
 const PRIORITY = {
   U: { label: 'Urgent', reasons: ['Chest pain', 'Breathless', 'Faint / confused', 'Stroke signs', 'Severe bleeding / allergy'] },
-  P: { label: 'Priority', reasons: ['Fever ≥ 39°C', 'Fever, high-risk patient', 'Child under 3 unwell', 'Severe pain', "Can't keep fluids down", 'Abnormal BP / glucose', 'Other (staff judgement)'] },
+  P: { label: 'Priority', reasons: ['Fever ≥ 39°C', 'Fever, high-risk patient', 'Child under 3 unwell', 'Severe pain', "Can't keep fluids down", 'Abnormal BP / glucose'] },
 };
 const priRank = (w) => w.pri ? (w.pri.level === 'U' ? 0 : 1) : 2;
 const TABS = [
@@ -457,6 +459,7 @@ const deviceId = lsGet('cq_device', null) || (() => { const id = 'd' + Math.rand
 let presence = {}, presencePath = null;
 const othersAt = (k, r) => Object.keys((presence[k] || {})[r] || {}).filter(id => id !== deviceId).length;
 let state = norm(null), busy = false, synced = false;
+const priText = new Map();                 // custom reason being typed on a held card, by ticket
 const priOpen = new Set();                // held cards whose priority picker is open on this device
 let freshDraft = null;                     // the number this device just issued, for the pop animation
 let serverOffset = 0;                      // server clock minus this device's clock
@@ -701,6 +704,9 @@ function triageHTML() {
   const priPanel = (d) => `<div class="pri-panel">${Object.entries(PRIORITY).map(([lv, g]) =>
       `<span class="lbl">${esc(g.label)}${lv === 'U' ? ' · counters are alerted' : ' · front of the queue'}</span><div class="chips">${g.reasons.map(rs =>
         `<button class="chip" style="--c:var(${lv === 'U' ? '--urgent' : '--prio'})" data-pri="${lv}" data-reason="${esc(rs)}" data-t="${esc(d.t)}" data-k="${d.k}" aria-pressed="${!!d.pri && d.pri.level === lv && d.pri.reason === rs}" ${dis()}>${esc(rs)}</button>`).join('')}</div>`).join('')}
+      <span class="lbl">Or type a reason (no patient names)</span>
+      <input class="pri-text" type="text" maxlength="40" placeholder="e.g. Pregnant, bleeding" data-pri-text="${esc(d.t)}" value="${esc(priText.get(d.t) || '')}" aria-label="Custom priority reason for ${esc(d.t)}">
+      <div class="chips"><button class="chip" style="--c:var(--prio)" data-pri-custom="P" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Set as Priority</button><button class="chip" style="--c:var(--urgent)" data-pri-custom="U" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Set as Urgent</button></div>
       <div class="chips">${d.pri ? `<button class="chip clear" data-pri="" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Not priority</button>` : ''}<button class="chip clear" data-pri-toggle="${esc(d.t)}">Close</button></div></div>`;
   const draftCards = drafts.length
     ? `<div class="drafts" aria-live="polite">${drafts.map(d => `<div class="draft${freshDraft && freshDraft.t === d.t && Date.now() - freshDraft.at < 1500 ? ' fresh' : ''}${d.pri ? ' pri-' + d.pri.level : ''}" style="--st:${SERVICES[d.k].color}">
@@ -847,7 +853,10 @@ function render() {
     return `<button class="tab" role="tab" aria-selected="${t.id === currentTab}" data-tab="${t.id}"${st ? ` style="--st:${st.color}"` : ''}>${st ? '<span class="sw"></span>' : ''}${esc(t.label)}${st ? `<span class="count${t.station && STATIONS[t.station].tracks.some(tr => state.queues[tr].waiting.some(w => w.pri)) ? ' pri' : ''}">${waitingFor(t.station)}</span>` : ''}</button>`;
   }).join('');
   const tab = TABS.find(t => t.id === currentTab);
+  // Live updates redraw the screen; keep the cursor in a reason box that is being typed in.
+  const ae = document.activeElement, typing = ae && ae.dataset && ae.dataset.priText, caret = typing ? ae.selectionStart : 0;
   $('#main').innerHTML = currentTab === 'triage' ? triageHTML() : currentTab === 'board' ? boardHTML() : stationHTML(tab.station);
+  if (typing) { const el = document.querySelector(`[data-pri-text="${CSS.escape(typing)}"]`); if (el) { el.focus(); el.setSelectionRange(caret, caret); } }
   document.body.classList.toggle('tv', tvMode && currentTab === 'board');
 }
 
@@ -878,6 +887,12 @@ document.addEventListener('click', (e) => {
   if (b.dataset.enter) return enterClinic(b.dataset.k, b.dataset.enter);
   if (b.dataset.priToggle) { const t = b.dataset.priToggle; priOpen.has(t) ? priOpen.delete(t) : priOpen.add(t); render(); return; }
   if (b.dataset.pri !== undefined && b.dataset.t) return setDraftPriority(b.dataset.k, b.dataset.t, b.dataset.pri || null, b.dataset.reason || '');
+  if (b.dataset.priCustom) {
+    const reason = (priText.get(b.dataset.t) || '').trim();
+    if (!reason) { toast('Type a reason first.'); document.querySelector(`[data-pri-text="${CSS.escape(b.dataset.t)}"]`)?.focus(); return; }
+    priText.delete(b.dataset.t);
+    return setDraftPriority(b.dataset.k, b.dataset.t, b.dataset.priCustom, reason);
+  }
   if (b.dataset.unpri) return removePriority(b.dataset.k, b.dataset.unpri);
   if (b.dataset.ack) return ackUrgent(b.dataset.ack);
   if (b.dataset.callNow) return callSpecific(b.dataset.station, b.dataset.callNow);
@@ -901,6 +916,12 @@ setInterval(() => { const st = TABS.find(t => t.id === currentTab)?.station; if 
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && tvMode) { tvMode = false; render(); } });
 $('#reset-input').addEventListener('input', (e) => { $('#reset-confirm').disabled = e.target.value.trim() !== 'RESET'; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#reset-modal').hidden = true; });
+document.addEventListener('input', (e) => { const t = e.target.dataset && e.target.dataset.priText; if (t) priText.set(t, e.target.value); });
+// Enter in the reason box sets it as Priority.
+document.addEventListener('keydown', (e) => {
+  const t = e.target.dataset && e.target.dataset.priText;
+  if (t && e.key === 'Enter') { e.preventDefault(); e.target.closest('.pri-panel')?.querySelector('[data-pri-custom="P"]')?.click(); }
+});
 
 $('#login').addEventListener('submit', async (e) => {
   e.preventDefault();
