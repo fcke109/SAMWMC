@@ -205,6 +205,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .hold-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hold-line); }
 .hold-row:first-of-type { border-top: 0; padding-top: 0; }
 .hold-row b { font-family: var(--font-num); font-size: 17px; }
+.hold-row .from { color: var(--muted); font-size: 13px; margin-left: 6px; }
 
 /* ---------- waiting-room board (always dark, for TVs) ---------- */
 .board {
@@ -617,12 +618,16 @@ const undoComplete = (k, r, num) => run(async () => {
   const ok = await mutate((s) => { const st = s.stations[k][r]; if (st.active) return false; st.active = num; return true; });
   if (!ok) toast(`Can't undo: ${roomName(k, r)} is already serving another number.`);
 });
+// Any counter at a station can recall a number put on hold at any of its counters.
 const recallNumber = (k, num) => { const r = myRoom[k]; return run(async () => {
-  const ok = await mutate((s) => {
-    const st = s.stations[k][r]; if (st.active) return false;
-    st.hold = st.hold.filter(n => n !== num); st.active = num; return true;
+  const res = await mutate((s) => {
+    const st = s.stations[k][r]; if (st.active) return 'busy';
+    const from = roomIds(k).find(id => s.stations[k][id].hold.includes(num));
+    if (!from) return 'gone';
+    s.stations[k][from].hold = s.stations[k][from].hold.filter(n => n !== num); st.active = num; return 'ok';
   });
-  if (!ok) toast('Press "I have called this number" first.');
+  if (res === 'busy') toast('Press "I have called this number" first.');
+  else if (res === 'gone') toast(`${num} has already been recalled at another counter.`);
 }); };
 const resetAll = () => run(async () => {
   await mutate((s) => {
@@ -776,10 +781,12 @@ function stationHTML(k) {
        <div class="actions one">${next
          ? `<button class="btn-xl primary${nextW.pri ? ' pri-' + nextW.pri.level : ''}" data-call="${k}" ${dis()}>Call next patient <span class="mono">${esc(next)}</span></button>`
          : `<button class="btn-xl off" disabled>No one waiting</button>`}</div>`;
-  const holds = cur.hold.length
-    ? cur.hold.map(n => `<div class="hold-row"><b>${esc(n)}</b><button class="btn" data-recall="${esc(n)}" data-station="${k}" ${busy || cur.active ? 'disabled' : ''}>Recall</button></div>`).join('')
+  // On hold is shared by every counter at this station.
+  const allHolds = roomIds(k).flatMap(id => state.stations[k][id].hold.map(n => ({ n, id })));
+  const holds = allHolds.length
+    ? allHolds.map(({ n, id }) => `<div class="hold-row"><span><b>${esc(n)}</b>${s.counters > 1 ? ` <small class="from">${id === r ? 'this counter' : 'from Counter ' + id.slice(1)}</small>` : ''}</span><button class="btn" data-recall="${esc(n)}" data-station="${k}" ${busy || cur.active ? 'disabled' : ''}>Recall</button></div>`).join('')
       + (cur.active ? '<p class="note">Clear the current number to recall someone.</p>' : '')
-    : '<p class="empty">No one on hold at this counter.</p>';
+    : '<p class="empty">No one on hold.</p>';
   return `<div class="screen station-grid" style="--st:${s.color}">
     <section class="card station-main">
       <div class="station-head">
@@ -790,7 +797,7 @@ function stationHTML(k) {
     </section>
     <aside class="side">
       ${queueCard()}
-      <section class="card hold-card"><h3 class="side-h">On hold<span class="count">${cur.hold.length}</span></h3>${holds}</section>
+      <section class="card hold-card"><h3 class="side-h">On hold${s.counters > 1 ? ' · all counters' : ''}<span class="count">${allHolds.length}</span></h3>${holds}</section>
     </aside>
   </div>`;
 }
