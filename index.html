@@ -88,8 +88,19 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .issue-title { font-size: 21px; font-weight: 800; line-height: 1.2; }
 .issue-desc { font-size: 14px; line-height: 1.3; margin-top: 3px; opacity: .92; }
 .issue-meta { margin-top: auto; padding-top: 12px; display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.issue-meta { flex-wrap: wrap; }
+.issue-meta > span { white-space: nowrap; }
 .issue-meta b { font-family: var(--font-num); }
-.ticket-card { display: flex; flex-direction: column; gap: 18px; position: sticky; top: 16px; }
+.ticket-card { display: flex; flex-direction: column; gap: 14px; }
+.drafts { display: flex; flex-direction: column; gap: 12px; }
+.draft { container-type: inline-size; border-radius: 14px; padding: 16px; background: var(--surface-2); border: 3px solid var(--st); display: flex; flex-direction: column; gap: 4px; text-align: center; }
+.draft.fresh { animation: pop .35s ease-out; }
+.draft-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.draft-top .lbl { color: var(--hold-fg); }
+.draft-top .t { color: var(--muted); font-size: 13px; }
+.draft .ticket-num { margin: 6px 0 2px; }
+.draft-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.draft-actions .btn-xl { min-height: 60px; font-size: 18px; }
 .ticket { container-type: inline-size; border-radius: 14px; padding: 22px 18px; text-align: center; background: var(--surface-2); border: 3px solid var(--st); }
 .ticket .lbl { color: var(--fg); }
 .ticket-num { font-family: var(--font-num); font-weight: 700; font-size: 56px; font-size: clamp(40px, 22cqi, 96px); line-height: 1.05; margin: 10px 0 6px; letter-spacing: .02em; }
@@ -151,6 +162,8 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .queue li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); }
 .queue li b { font-family: var(--font-num); font-size: 17px; }
 .queue li .pos { color: var(--muted); font-size: 13px; min-width: 18px; }
+.queue li .t { margin-left: auto; color: var(--muted); font-size: 13px; }
+.queue li .t + .tag { margin-left: 0; }
 .queue li.first { border: 2px solid var(--st); background: var(--surface); }
 .tag { margin-left: auto; font-size: 12px; font-weight: 700; color: #fff; background: var(--st); border-radius: 99px; padding: 2px 10px; }
 .more, .note { color: var(--muted); font-size: 14px; margin-top: 10px; }
@@ -218,7 +231,6 @@ input { font: inherit; padding: 11px 12px; border: 1px solid var(--line-2); bord
 
 @media (max-width: 860px) {
   .triage-grid, .station-grid { grid-template-columns: 1fr; }
-  .ticket-card { position: static; }
 }
 @media (max-width: 520px) {
   .card { padding: 18px; }
@@ -229,7 +241,7 @@ input { font: inherit; padding: 11px 12px; border: 1px solid var(--line-2); bord
   .issue-meta { flex-direction: column; gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .issue, .ticket.fresh { animation: none; transition: none; }
+  .issue, .ticket.fresh, .draft.fresh { animation: none; transition: none; }
   .brow.flash { animation: none; background: var(--st); }
 }
 </style>
@@ -268,7 +280,7 @@ input { font: inherit; padding: 11px 12px; border: 1px solid var(--line-2); bord
 <div class="modal-bg" id="reset-modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reset-title">
     <h3 id="reset-title">Reset all queues?</h3>
-    <p>This sets every queue back to 001 and clears all waiting, serving and on-hold numbers at every counter. Type <b>RESET</b> to confirm.</p>
+    <p>This sets every queue back to 001 and clears all numbers held at triage, waiting, serving and on hold at every counter. Type <b>RESET</b> to confirm.</p>
     <input id="reset-input" autocomplete="off" aria-label="Type RESET to confirm">
     <div class="row">
       <button class="btn" id="reset-cancel">Cancel</button>
@@ -351,7 +363,17 @@ function norm(raw) {
   const s = raw || {}, out = { queues: {}, stations: {} };
   for (const k of Object.keys(SERVICES)) {
     const qq = (s.queues || {})[k] || {};
-    out.queues[k] = { nextSeq: qq.nextSeq || 1, waiting: qq.waiting ? Object.values(qq.waiting) : [] };
+    out.queues[k] = {
+      nextSeq: qq.nextSeq || 1,
+      // Waiting patients, ordered by when they entered the clinic (oldest first).
+      // Older data stored plain ticket strings; those keep their place at the front.
+      waiting: (qq.waiting ? Object.values(qq.waiting) : []).map(w => typeof w === 'string'
+        ? { t: w, createdAt: 0, enteredAt: 0 } : { t: w.t, createdAt: w.createdAt || 0, enteredAt: w.enteredAt || 0 }),
+      // Numbers issued at triage but not sent to the counters yet.
+      drafts: (qq.drafts ? Object.values(qq.drafts) : []).map(d => ({ t: d.t, createdAt: d.createdAt || 0 })),
+      // Cancelled numbers, handed out again (lowest first) before new ones.
+      recycled: (qq.recycled ? Object.values(qq.recycled) : []).map(Number).sort((a, b) => a - b),
+    };
   }
   for (const k of Object.keys(STATIONS)) {
     const ss = (s.stations || {})[k] || {};
@@ -389,7 +411,20 @@ const deviceId = lsGet('cq_device', null) || (() => { const id = 'd' + Math.rand
 let presence = {}, presencePath = null;
 const othersAt = (k, r) => Object.keys((presence[k] || {})[r] || {}).filter(id => id !== deviceId).length;
 let state = norm(null), busy = false, synced = false;
-let issuedHere = [];                       // tickets issued on this device, newest first
+let freshDraft = null;                     // the number this device just issued, for the pop animation
+let serverOffset = 0;                      // server clock minus this device's clock
+const nowMs = () => Date.now() + serverOffset;
+const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const seqOf = (ticket) => parseInt(ticket.split('-').pop(), 10);
+const nextNumber = (q) => q.recycled.length ? q.recycled[0] : q.nextSeq;
+// True if this ticket is held at triage, waiting, being served or on hold anywhere.
+function numberInUse(s, ticket) {
+  for (const q of Object.values(s.queues)) if (q.drafts.some(d => d.t === ticket) || q.waiting.some(w => w.t === ticket)) return true;
+  for (const k of Object.keys(s.stations)) for (const r of roomIds(k)) {
+    const st = s.stations[k][r]; if (st.active === ticket || st.hold.includes(ticket)) return true;
+  }
+  return false;
+}
 const prevActive = {}, flashUntil = {};    // used to spot newly called numbers
 const recent = [];                         // recently called numbers, newest first
 let soundOn = false, audioCtx = null, tvMode = false;
@@ -422,25 +457,72 @@ async function run(action) {
 }
 
 // ---------- actions ----------
+// Triage: a new number is held at triage (a draft). Counters don't see it until
+// staff confirm the patient has entered the clinic.
 const issueTicket = (prefix) => run(async () => {
-  const t = await mutate((s) => {
+  const ticket = await mutate((s) => {
     const q = s.queues[prefix];
-    const ticket = ticketId(prefix, q.nextSeq);
-    const ahead = q.waiting.length;
-    q.waiting.push(ticket); q.nextSeq += 1;
-    return { ticket, ahead };
+    let n = null;
+    while (q.recycled.length) {                 // reuse the lowest cancelled number first
+      const c = q.recycled.shift();
+      if (!numberInUse(s, ticketId(prefix, c))) { n = c; break; }
+    }
+    if (n === null) { n = q.nextSeq; q.nextSeq += 1; }
+    const t = ticketId(prefix, n);
+    q.drafts.push({ t, createdAt: nowMs() });   // a reused number gets a fresh issue time
+    return t;
   });
-  issuedHere = [{ ...t, k: prefix, label: SERVICES[prefix].label, time: timeStr(), at: Date.now() }, ...issuedHere].slice(0, 6);
-}).then(() => { if (matchMedia('(max-width: 860px)').matches) $('.ticket')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+  freshDraft = { t: ticket, at: Date.now() };
+}).then(() => { if (matchMedia('(max-width: 860px)').matches) $('.draft')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+const putInQueue = (q, entry) => { q.waiting.push(entry); q.waiting.sort((a, b) => a.enteredAt - b.enteredAt); return q.waiting.indexOf(entry); };
+const enterClinic = (prefix, ticket) => run(async () => {
+  const ahead = await mutate((s) => {
+    const q = s.queues[prefix], i = q.drafts.findIndex(d => d.t === ticket);
+    if (i < 0) return null;
+    const [d] = q.drafts.splice(i, 1);
+    return putInQueue(q, { t: d.t, createdAt: d.createdAt, enteredAt: nowMs() });
+  });
+  if (ahead === null) return toast(`${ticket} is no longer held at triage.`);
+  toast(`${ticket} sent to ${SERVICES[prefix].label} · ${ahead === 0 ? 'first in line' : `${ahead} ahead`}.`, 'Undo', () => undoEnter(prefix, ticket));
+});
+const undoEnter = (prefix, ticket) => run(async () => {
+  const ok = await mutate((s) => {
+    const q = s.queues[prefix], i = q.waiting.findIndex(w => w.t === ticket);
+    if (i < 0) return false;
+    const [w] = q.waiting.splice(i, 1);
+    q.drafts.push({ t: w.t, createdAt: w.createdAt }); return true;
+  });
+  if (!ok) toast(`Can't undo: ${ticket} has already been called.`);
+});
+const recycleDraft = (prefix, ticket) => run(async () => {
+  const ok = await mutate((s) => {
+    const q = s.queues[prefix], i = q.drafts.findIndex(d => d.t === ticket);
+    if (i < 0) return false;
+    const [d] = q.drafts.splice(i, 1);
+    const n = seqOf(d.t);
+    if (!q.recycled.includes(n)) { q.recycled.push(n); q.recycled.sort((a, b) => a - b); }
+    return true;
+  });
+  if (ok) toast(`${ticket} cancelled. The number will be reused.`, 'Undo', () => undoRecycle(prefix, ticket));
+});
+const undoRecycle = (prefix, ticket) => run(async () => {
+  const ok = await mutate((s) => {
+    const q = s.queues[prefix], n = seqOf(ticket);
+    if (!q.recycled.includes(n) || numberInUse(s, ticket)) return false;
+    q.recycled = q.recycled.filter(x => x !== n);
+    q.drafts.push({ t: ticket, createdAt: nowMs() }); return true;
+  });
+  if (!ok) toast(`Can't undo: ${ticket} has already been given to another patient.`);
+});
 const callNext = (k) => run(async () => {
   const track = k === 'Nurse' ? nurseTrack : STATIONS[k].tracks[0];
   const r = myRoom[k];
   const t = await mutate((s) => {
     const st = s.stations[k][r];
     if (st.active) return 'busy';
-    const next = s.queues[track].waiting.shift();
-    if (next) st.active = next;
-    return next;
+    const next = s.queues[track].waiting.shift();   // earliest to enter the clinic
+    if (next) st.active = next.t;
+    return next ? next.t : null;
   });
   if (t === 'busy') toast('Press "I have called this number" first.');
   else if (!t) toast('No patients waiting in this queue.');
@@ -470,10 +552,10 @@ const recallNumber = (k, num) => { const r = myRoom[k]; return run(async () => {
 }); };
 const resetAll = () => run(async () => {
   await mutate((s) => {
-    for (const k of Object.keys(s.queues)) s.queues[k] = { nextSeq: 1, waiting: [] };
+    for (const k of Object.keys(s.queues)) s.queues[k] = { nextSeq: 1, waiting: [], drafts: [], recycled: [] };
     for (const k of Object.keys(s.stations)) for (const r of roomIds(k)) s.stations[k][r] = { active: null, hold: [] };
   });
-  issuedHere = [];
+  freshDraft = null;
   toast('All queues reset to 001.');
 });
 
@@ -531,34 +613,36 @@ function triageHTML() {
     const q = state.queues[k];
     return `<button class="issue" style="--st:${SERVICES[k].color}" data-issue="${k}" ${dis()}>
       <span class="issue-group">${esc(group)}</span><span class="issue-title">${esc(title)}</span>${desc ? `<span class="issue-desc">${esc(desc)}</span>` : ''}
-      <span class="issue-meta"><span>Next <b>${esc(ticketId(k, q.nextSeq))}</b></span><span>${q.waiting.length} waiting</span></span></button>`;
+      <span class="issue-meta"><span>Next <b>${esc(ticketId(k, nextNumber(q)))}</b></span><span>${q.waiting.length} waiting${q.drafts.length ? ` · ${q.drafts.length} held` : ''}</span></span></button>`;
   };
-  const [last, ...earlier] = issuedHere;
-  const ticket = last
-    ? `<div class="ticket${Date.now() - last.at < 1500 ? ' fresh' : ''}" style="--st:${SERVICES[last.k].color}" aria-live="polite">
-        <div class="lbl">Give the patient this number</div>
-        <div class="ticket-num">${esc(last.ticket)}</div>
-        <div class="ticket-svc">${esc(last.label)}</div>
-        <div class="ticket-ahead">${last.ahead === 0 ? 'First in line' : `${last.ahead} ${last.ahead === 1 ? 'person' : 'people'} ahead`}</div></div>`
-    : `<div class="ticket blank"><div class="lbl">Ticket</div><p>Tap a service. The new number shows here in large print so the patient can see it.</p></div>`;
-  const history = earlier.length ? `<div class="issued"><h3 class="lbl">Issued earlier on this device</h3>${earlier.map(i =>
-    `<div class="issued-row"><b>${esc(i.ticket)}</b><span>${esc(i.label)}</span><span class="t">${esc(i.time)}</span></div>`).join('')}</div>` : '';
+  const drafts = Object.keys(SERVICES).flatMap(k => state.queues[k].drafts.map(d => ({ ...d, k })))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const draftCards = drafts.length
+    ? `<div class="drafts" aria-live="polite">${drafts.map(d => `<div class="draft${freshDraft && freshDraft.t === d.t && Date.now() - freshDraft.at < 1500 ? ' fresh' : ''}" style="--st:${SERVICES[d.k].color}">
+        <div class="draft-top"><span class="lbl">Held · not sent yet</span>${d.createdAt ? `<span class="t">Issued ${esc(fmtTime(d.createdAt))}</span>` : ''}</div>
+        <div class="ticket-num">${esc(d.t)}</div>
+        <div class="ticket-svc">${esc(SERVICES[d.k].label)}</div>
+        <div class="draft-actions">
+          <button class="btn-xl primary" data-enter="${esc(d.t)}" data-k="${d.k}" ${dis()}>Patient has entered the clinic</button>
+          <button class="btn" data-recycle="${esc(d.t)}" data-k="${d.k}" ${dis()}>Cancel / Recycle</button>
+        </div></div>`).join('')}</div>`
+    : `<div class="ticket blank"><div class="lbl">Nothing held</div><p>Tap a service. The number is held here until the patient enters the clinic. Counters don't see it until then.</p></div>`;
   return `<div class="screen triage-grid">
     <section class="card">
-      <div class="card-head"><h2>Issue a number</h2><p>Tap the service the patient needs. The number goes straight to that station.</p></div>
+      <div class="card-head"><h2>Issue a number</h2><p>Tap the service the patient needs. The number is held at triage until you confirm the patient has entered the clinic.</p></div>
       <div class="issue-grid">
         ${tile('D', 'Doctor', 'Doctor visit')}${tile('BT', 'Nurse', 'Blood test')}${tile('P', 'Nurse', 'Procedure', 'UBT, CDM, DRP/DFS, dressings, etc.')}
         ${tile('M', 'Nurse', 'Medical exam')}${tile('PT', 'Physiotherapy', 'Physiotherapist')}${tile('Den', 'Dental', 'Dentist')}${tile('ARI', 'ARI', 'ARI queue')}
       </div>
     </section>
-    <aside class="card ticket-card">${ticket}${history}</aside>
+    <aside class="card ticket-card"><h3 class="side-h">Held at triage<span class="count">${drafts.length}</span></h3>${draftCards}</aside>
   </div>`;
 }
 
 function stationHTML(k) {
   const s = STATIONS[k], r = myRoom[k];
   const track = k === 'Nurse' ? nurseTrack : s.tracks[0];
-  const waiting = state.queues[track].waiting, next = waiting[0];
+  const waiting = state.queues[track].waiting, next = waiting[0]?.t;
   // What a counter button says: whether another device has it open, and who it is serving.
   const counterStatus = (id) => {
     const a = state.stations[k][id].active, others = othersAt(k, id);
@@ -573,7 +657,7 @@ function stationHTML(k) {
   const queueCard = () => {
     const shown = waiting.slice(0, 12);
     const list = waiting.length
-      ? `<ol class="queue">${shown.map((n, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="pos">${i + 1}</span><b>${esc(n)}</b>${i === 0 ? '<span class="tag">Next</span>' : ''}</li>`).join('')}</ol>
+      ? `<ol class="queue">${shown.map((w, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="pos">${i + 1}</span><b>${esc(w.t)}</b>${w.enteredAt ? `<span class="t" title="Entered the clinic">In ${esc(fmtTime(w.enteredAt))}</span>` : ''}${i === 0 ? '<span class="tag">Next</span>' : ''}</li>`).join('')}</ol>
          ${waiting.length > shown.length ? `<p class="more">+ ${waiting.length - shown.length} more</p>` : ''}`
       : '<p class="empty">No one waiting.</p>';
     return `<section class="card"><h3 class="side-h">Waiting${k === 'Nurse' ? ' · ' + esc(SERVICES[track].label) : ''}<span class="count">${waiting.length}</span></h3>${list}</section>`;
@@ -694,6 +778,8 @@ document.addEventListener('click', (e) => {
     render(); return;
   }
   if (b.dataset.issue) return issueTicket(b.dataset.issue);
+  if (b.dataset.enter) return enterClinic(b.dataset.k, b.dataset.enter);
+  if (b.dataset.recycle) return recycleDraft(b.dataset.k, b.dataset.recycle);
   if (b.dataset.room) {
     const k = b.dataset.station, r = b.dataset.room;
     if (r !== myRoom[k] && othersAt(k, r) && !confirm(`Counter ${r.slice(1)} is already open on another device. Only use it if you are sharing that counter on purpose. Use Counter ${r.slice(1)} here too?`)) return;
@@ -734,6 +820,7 @@ onAuthStateChanged(auth, (user) => {
     if (!busy) render();
   }, () => { setStatus('error', 'No access'); showNotice('This account cannot read the queue. Check the database rules in the README.'); });
 });
+onValue(ref(db, '.info/serverTimeOffset'), (snap) => { serverOffset = snap.val() || 0; });
 onValue(ref(db, '.info/connected'), (snap) => {
   if (auth.currentUser) setStatus(snap.val() ? 'live' : 'error', snap.val() ? 'Live' : 'Offline, reconnecting…');
   if (snap.val() && auth.currentUser) updatePresence(true);   // the server dropped our entry while we were offline
