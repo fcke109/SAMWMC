@@ -93,9 +93,11 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .issue-meta > span { white-space: nowrap; }
 .issue-meta b { font-family: var(--font-num); }
 .ticket-card { display: flex; flex-direction: column; gap: 14px; }
+@media (min-width: 861px) { .ticket-card { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; } }
 .drafts { display: flex; flex-direction: column; gap: 12px; }
 .draft { container-type: inline-size; border-radius: 14px; padding: 16px; background: var(--surface-2); border: 3px solid var(--st); display: flex; flex-direction: column; gap: 4px; text-align: center; }
 .draft.fresh { animation: pop .35s ease-out; }
+.draft.pending { opacity: .6; border-style: dashed; }
 .draft-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .draft-top .lbl { color: var(--hold-fg); }
 .draft-top .t { color: var(--muted); font-size: 13px; }
@@ -498,7 +500,10 @@ const stateRef = ref(db, 'state');
 // stations acting at the same moment never overwrite each other.
 async function mutate(fn) {
   let result;
-  await runTransaction(stateRef, (cur) => { const s = norm(cur); result = fn(s); return s; });
+  // applyLocally: false = the screen only changes once the database has confirmed the save.
+  // Otherwise, when two screens save at once, a number could appear, vanish, and come back
+  // (sometimes as a different number) while Firebase retries.
+  await runTransaction(stateRef, (cur) => { const s = norm(cur); result = fn(s); return s; }, { applyLocally: false });
   return result;
 }
 async function run(action) {
@@ -512,7 +517,9 @@ async function run(action) {
 // ---------- actions ----------
 // Triage: a new number is held at triage (a draft). Counters don't see it until
 // staff confirm the patient has entered the clinic.
+let pendingIssue = null;                   // service whose new number is being saved
 const issueTicket = (prefix) => run(async () => {
+  pendingIssue = prefix; render();
   const ticket = await mutate((s) => {
     const q = s.queues[prefix];
     let n = null;
@@ -526,7 +533,7 @@ const issueTicket = (prefix) => run(async () => {
     return t;
   });
   freshDraft = { t: ticket, at: Date.now() };
-}).then(() => { if (matchMedia('(max-width: 860px)').matches) $('.draft')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+}).finally(() => { if (pendingIssue) { pendingIssue = null; render(); } }).then(() => { const t = freshDraft && freshDraft.t; const el = t && document.querySelector(`[data-enter="${CSS.escape(t)}"]`)?.closest('.draft'); el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
 // Queue order: urgent first, then priority, then everyone else; within each group,
 // whoever entered the clinic first.
 const sortQueue = (q) => q.waiting.sort((a, b) => priRank(a) - priRank(b) || a.enteredAt - b.enteredAt);
@@ -703,7 +710,7 @@ function triageHTML() {
       <span class="issue-meta"><span>Next <b>${esc(ticketId(k, nextNumber(q)))}</b></span><span>${q.waiting.length} waiting${q.drafts.length ? ` · ${q.drafts.length} held` : ''}</span></span></button>`;
   };
   const drafts = Object.keys(SERVICES).flatMap(k => state.queues[k].drafts.map(d => ({ ...d, k })))
-    .sort((a, b) => b.createdAt - a.createdAt);
+    .sort((a, b) => a.createdAt - b.createdAt);   // oldest first, so cards never jump when a new one is added
   const priPanel = (d) => `<div class="pri-panel">${Object.entries(PRIORITY).map(([lv, g]) =>
       `<span class="lbl">${esc(g.label)}${lv === 'U' ? ' · counters are alerted' : ' · front of the queue'}</span><div class="chips">${g.reasons.map(rs =>
         `<button class="chip" style="--c:var(${lv === 'U' ? '--urgent' : '--prio'})" data-pri="${lv}" data-reason="${esc(rs)}" data-t="${esc(d.t)}" data-k="${d.k}" aria-pressed="${!!d.pri && d.pri.level === lv && d.pri.reason === rs}" ${dis()}>${esc(rs)}</button>`).join('')}</div>`).join('')}
@@ -711,7 +718,8 @@ function triageHTML() {
       <input class="pri-text" type="text" maxlength="40" placeholder="e.g. Pregnant, bleeding" data-pri-text="${esc(d.t)}" value="${esc(priText.get(d.t) || '')}" aria-label="Custom priority reason for ${esc(d.t)}">
       <div class="chips"><button class="chip" style="--c:var(--prio)" data-pri-custom="P" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Set as Priority</button><button class="chip" style="--c:var(--urgent)" data-pri-custom="U" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Set as Urgent</button></div>
       <div class="chips">${d.pri ? `<button class="chip clear" data-pri="" data-t="${esc(d.t)}" data-k="${d.k}" ${dis()}>Not priority</button>` : ''}<button class="chip clear" data-pri-toggle="${esc(d.t)}">Close</button></div></div>`;
-  const draftCards = drafts.length
+  const pendingCard = pendingIssue ? `<div class="draft pending" style="--st:${SERVICES[pendingIssue].color}"><div class="draft-top"><span class="lbl">Getting number…</span></div><div class="ticket-num">${esc(pendingIssue)}-···</div><div class="ticket-svc">${esc(SERVICES[pendingIssue].label)}</div></div>` : '';
+  const draftCards = drafts.length || pendingIssue
     ? `<div class="drafts" aria-live="polite">${drafts.map(d => `<div class="draft${freshDraft && freshDraft.t === d.t && Date.now() - freshDraft.at < 1500 ? ' fresh' : ''}${d.pri ? ' pri-' + d.pri.level : ''}" style="--st:${SERVICES[d.k].color}">
         <div class="draft-top"><span class="lbl">Held · not sent yet</span>${d.createdAt ? `<span class="t">Issued ${esc(fmtTime(d.createdAt))}</span>` : ''}</div>
         <div class="ticket-num">${esc(d.t)}</div>
@@ -721,7 +729,7 @@ function triageHTML() {
           ${priOpen.has(d.t) ? priPanel(d) : `<button class="pri-toggle" data-pri-toggle="${esc(d.t)}">${d.pri ? 'Change priority' : 'Mark as priority…'}</button>`}
           <button class="btn-xl primary${d.pri ? ' pri-' + d.pri.level : ''}" data-enter="${esc(d.t)}" data-k="${d.k}" ${dis()}>${d.pri && d.pri.level === 'U' ? 'Patient has entered · alert counters' : 'Patient has entered the clinic'}</button>
           <button class="btn" data-recycle="${esc(d.t)}" data-k="${d.k}" ${dis()}>Cancel / Recycle</button>
-        </div></div>`).join('')}</div>`
+        </div></div>`).join('')}${pendingCard}</div>`
     : `<div class="ticket blank"><div class="lbl">Nothing held</div><p>Tap a service. The number is held here until the patient enters the clinic. Counters don't see it until then.</p></div>`;
   return `<div class="screen triage-grid">
     <section class="card">
